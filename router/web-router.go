@@ -2,6 +2,7 @@ package router
 
 import (
 	"embed"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -21,6 +22,23 @@ type WebAssets struct {
 
 func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.HandlerFunc) {
 	frontendFS := common.EmbedFolder(assets.BuildFS, "web/dist")
+
+// .well-known/webauthn is required by Chrome 124+ for passkey/WebAuthn verification
+	// (custom fix: dynamic multi-domain origins; keep when rebasing against upstream)
+	router.GET("/.well-known/webauthn", func(c *gin.Context) {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		if proto := c.Request.Header.Get("X-Forwarded-Proto"); proto != "" {
+			scheme = proto
+		}
+		origins := []string{}
+		if c.Request.Host != "" {
+			origins = append(origins, fmt.Sprintf("%s://%s", scheme, c.Request.Host))
+		}
+		c.JSON(http.StatusOK, gin.H{"origins": origins})
+	})
 
 	router.NoRoute(
 		pluginDispatcher,
