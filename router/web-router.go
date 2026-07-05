@@ -2,6 +2,7 @@ package router
 
 import (
 	"embed"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -25,6 +26,22 @@ func SetWebRouter(router *gin.Engine, assets ThemeAssets) {
 	defaultFS := common.EmbedFolder(assets.DefaultBuildFS, "web/default/dist")
 	classicFS := common.EmbedFolder(assets.ClassicBuildFS, "web/classic/dist")
 	themeFS := common.NewThemeAwareFS(defaultFS, classicFS)
+
+	// .well-known/webauthn is required by Chrome 124+ for passkey/WebAuthn verification
+	router.GET("/.well-known/webauthn", func(c *gin.Context) {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		if proto := c.Request.Header.Get("X-Forwarded-Proto"); proto != "" {
+			scheme = proto
+		}
+		origins := []string{}
+		if c.Request.Host != "" {
+			origins = append(origins, fmt.Sprintf("%s://%s", scheme, c.Request.Host))
+		}
+		c.JSON(http.StatusOK, gin.H{"origins": origins})
+	})
 
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 	router.Use(middleware.GlobalWebRateLimit())
