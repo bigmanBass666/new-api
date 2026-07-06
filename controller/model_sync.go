@@ -28,9 +28,15 @@ const (
 
 func normalizeLocale(locale string) (string, bool) {
 	l := strings.ToLower(strings.TrimSpace(locale))
-	switch l {
-	case "en", "zh-CN", "zh-TW", "ja":
-		return l, true
+	switch {
+	case strings.HasPrefix(l, "zh-tw"):
+		return "zh-TW", true
+	case strings.HasPrefix(l, "zh"):
+		return "zh-CN", true
+	case strings.HasPrefix(l, "ja"):
+		return "ja", true
+	case strings.HasPrefix(l, "en"):
+		return "en", true
 	default:
 		return "", false
 	}
@@ -47,6 +53,14 @@ func getUpstreamURLs(locale string) (modelsURL, vendorsURL string) {
 			fmt.Sprintf("%s/api/i18n/%s/newapi/vendors.json", base, l)
 	}
 	return fmt.Sprintf("%s/api/newapi/models.json", base), fmt.Sprintf("%s/api/newapi/vendors.json", base)
+}
+
+// enUpstreamURLs returns the English (non-i18n) upstream URLs, used as fallback
+// when a locale-specific URL returns a non-200 response.
+func enUpstreamURLs() (modelsURL, vendorsURL string) {
+	base := strings.TrimRight(getUpstreamBase(), "/")
+	return fmt.Sprintf("%s/api/newapi/models.json", base),
+		fmt.Sprintf("%s/api/newapi/vendors.json", base)
 }
 
 type upstreamEnvelope[T any] struct {
@@ -305,9 +319,11 @@ func SyncUpstreamModels(c *gin.Context) {
 	defer cancel()
 
 	modelsURL, vendorsURL := getUpstreamURLs(req.Locale)
+	enModelsURL, enVendorsURL := enUpstreamURLs()
 	var vendorsEnv upstreamEnvelope[upstreamVendor]
 	var modelsEnv upstreamEnvelope[upstreamModel]
 	var fetchErr error
+	var usedFallback bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -318,13 +334,28 @@ func SyncUpstreamModels(c *gin.Context) {
 	go func() {
 		defer wg.Done()
 		if err := fetchJSON(ctx, modelsURL, &modelsEnv); err != nil {
-			fetchErr = err
+			// If the locale-specific URL failed and we have a different
+			// English fallback, try that before giving up.
+			if modelsURL != enModelsURL {
+				common.SysLog(fmt.Sprintf("sync from %s failed (%v), falling back to English data", modelsURL, err))
+				if err2 := fetchJSON(ctx, enModelsURL, &modelsEnv); err2 != nil {
+					fetchErr = err2
+					return
+				}
+				usedFallback = true
+			} else {
+				fetchErr = err
+			}
 		}
 	}()
 	wg.Wait()
 	if fetchErr != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取上游模型失败: " + fetchErr.Error(), "locale": req.Locale, "source_urls": gin.H{"models_url": modelsURL, "vendors_url": vendorsURL}})
 		return
+	}
+	if usedFallback {
+		modelsURL = enModelsURL
+		vendorsURL = enVendorsURL
 	}
 
 	// 建立映射
@@ -504,10 +535,12 @@ func SyncUpstreamPreview(c *gin.Context) {
 
 	locale := c.Query("locale")
 	modelsURL, vendorsURL := getUpstreamURLs(locale)
+	enModelsURL, enVendorsURL := enUpstreamURLs()
 
 	var vendorsEnv upstreamEnvelope[upstreamVendor]
 	var modelsEnv upstreamEnvelope[upstreamModel]
 	var fetchErr error
+	var usedFallback bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -517,13 +550,26 @@ func SyncUpstreamPreview(c *gin.Context) {
 	go func() {
 		defer wg.Done()
 		if err := fetchJSON(ctx, modelsURL, &modelsEnv); err != nil {
-			fetchErr = err
+			if modelsURL != enModelsURL {
+				common.SysLog(fmt.Sprintf("sync preview from %s failed (%v), falling back to English data", modelsURL, err))
+				if err2 := fetchJSON(ctx, enModelsURL, &modelsEnv); err2 != nil {
+					fetchErr = err2
+					return
+				}
+				usedFallback = true
+			} else {
+				fetchErr = err
+			}
 		}
 	}()
 	wg.Wait()
 	if fetchErr != nil {
 		c.JSON(http.StatusOK, gin.H{"success": false, "message": "获取上游模型失败: " + fetchErr.Error(), "locale": locale, "source_urls": gin.H{"models_url": modelsURL, "vendors_url": vendorsURL}})
 		return
+	}
+	if usedFallback {
+		modelsURL = enModelsURL
+		vendorsURL = enVendorsURL
 	}
 
 	vendorByName := make(map[string]upstreamVendor)
