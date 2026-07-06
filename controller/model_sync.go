@@ -28,13 +28,16 @@ const (
 )
 
 func normalizeLocale(locale string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(locale)) {
-	case "", "zh", "zh-cn":
-		return "zh", true
-	case "en":
-		return "en", true
-	case "ja":
+	l := strings.ToLower(strings.TrimSpace(locale))
+	switch {
+	case strings.HasPrefix(l, "zh-tw"):
+		return "zh-TW", true
+	case strings.HasPrefix(l, "zh"):
+		return "zh-CN", true
+	case strings.HasPrefix(l, "ja"):
 		return "ja", true
+	case strings.HasPrefix(l, "en"):
+		return "en", true
 	default:
 		return "", false
 	}
@@ -51,6 +54,14 @@ func getUpstreamURLs(locale string) (modelsURL, vendorsURL string) {
 			fmt.Sprintf("%s/api/i18n/%s/newapi/vendors.json", base, l)
 	}
 	return fmt.Sprintf("%s/api/newapi/models.json", base), fmt.Sprintf("%s/api/newapi/vendors.json", base)
+}
+
+// enUpstreamURLs returns the English (non-i18n) upstream URLs, used as fallback
+// when a locale-specific URL returns a non-200 response.
+func enUpstreamURLs() (modelsURL, vendorsURL string) {
+	base := strings.TrimRight(getUpstreamBase(), "/")
+	return fmt.Sprintf("%s/api/newapi/models.json", base),
+		fmt.Sprintf("%s/api/newapi/vendors.json", base)
 }
 
 type upstreamEnvelope[T any] struct {
